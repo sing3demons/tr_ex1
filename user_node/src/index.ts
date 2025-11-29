@@ -10,7 +10,7 @@ interface IUser {
 }
 
 async function main() {
-    const db = await connectToMongoDb(process.env.MONGODB_URI || 'mongodb://localhost:27017');
+    const mongo = await connectToMongoDb(process.env.MONGODB_URI || 'mongodb://localhost:27017');
     const app = express();
     const port = process.env.PORT || 3000;
 
@@ -28,7 +28,7 @@ async function main() {
 
 
     const shutdown = createShutdown(server, [
-        { name: 'MongoDB', close: () => db.close() },
+        { name: 'MongoDB', close: () => mongo.close() },
     ]);
     process.on('SIGINT', () => shutdown('SIGINT'));
     process.on('SIGTERM', () => shutdown('SIGTERM'));
