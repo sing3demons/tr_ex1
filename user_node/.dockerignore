@@ -1,0 +1,33 @@
+# Node modules
+node_modules
+npm-debug.log
+yarn-debug.log
+yarn-error.log
+
+# Logs
+logs
+*.log
+
+# Env files
+.env
+.env.* 
+
+# Build artifacts
+dist
+build
+coverage
+
+# OS / Editor files
+.DS_Store
+*.swp
+*.swo
+.idea
+.vscode
+
+# Docker self
+Dockerfile
+docker-compose.yml
+
+# Git ignore
+.git
+.gitignore
