@@ -1,16 +1,100 @@
 import express, { type Request, type Response } from 'express';
+import { connectToMongoDb } from './db.js';
+import { type Server } from 'http';
 
-const app = express();
-const port = 3000;
+interface IUser {
+    id: string;
+    name: string;
+    email: string;
+    password: string;
+}
 
-app.get('/', (req: Request, res: Response) => {
-    res.send('Hello, World!');
-});
+async function main() {
+    const db = await connectToMongoDb(process.env.MONGODB_URI || 'mongodb://localhost:27017');
+    const app = express();
+    const port = process.env.PORT || 3000;
 
-app.get('/healthz', (req: Request, res: Response) => {
-    res.json({ status: 'OK' });
-});
 
-app.listen(port, () => {
-    console.log(`Server is running at http://localhost:${port}`);
-});
+    app.get('/', (req: Request, res: Response) => {
+        res.send('Hello, World!');
+    });
+
+    app.get('/healthz', (req: Request, res: Response) => {
+        res.json({ status: 'OK' });
+    });
+
+    const server = app.listen(port);
+    // You can add initialization code here if needed
+
+
+    const shutdown = createShutdown(server, [
+        { name: 'MongoDB', close: () => db.close() },
+    ]);
+    process.on('SIGINT', () => shutdown('SIGINT'));
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    console.log(`Server started on port ${port}`);
+}
+
+(async () => {
+    // You can add initialization code here if needed
+    main().catch((error) => {
+        console.error('Error during initialization:', error);
+        process.exit(1);
+    });
+})();
+
+interface CleanupResource {
+    name: string;
+    close: () => Promise<void> | void;
+}
+
+export function createShutdown(
+    server: Server,
+    resources: CleanupResource[] = [],
+    delay: number = 10000
+) {
+    return async function shutdown(signal: string) {
+        console.log(`\n[SHUTDOWN] Received ${signal}. Shutting down gracefully...`);
+
+        // 1. Stop accepting new connections
+        const closeServer = new Promise<void>((resolve, reject) => {
+            server.close((err) => {
+                if (err) {
+                    console.error('[SHUTDOWN] Server close error:', err);
+                    return reject(err);
+                }
+                console.log('[SHUTDOWN] HTTP server closed.');
+                resolve();
+            });
+        });
+
+        // 2. Close external resources (DB / Redis / etc.)
+        const closeResources = Promise.all(
+            resources.map(async (r) => {
+                try {
+                    console.log(`[SHUTDOWN] Closing ${r.name}...`);
+                    await r.close();
+                    console.log(`[SHUTDOWN] ${r.name} closed.`);
+                } catch (err) {
+                    console.error(`[SHUTDOWN] Failed to close ${r.name}:`, err);
+                }
+            })
+        );
+
+        // 3. Timeout fallback (force exit)
+        const forceExit = new Promise((_res, reject) => {
+            setTimeout(() => {
+                reject(new Error('Shutdown timeout, forcing exit.'));
+            }, delay).unref();
+        });
+
+        try {
+            await Promise.race([Promise.all([closeServer, closeResources]), forceExit]);
+            console.log('[SHUTDOWN] Graceful shutdown complete.');
+            process.exit(0);
+        } catch (err) {
+            console.error('[SHUTDOWN] Forced shutdown:', err);
+            process.exit(1);
+        }
+    };
+}
