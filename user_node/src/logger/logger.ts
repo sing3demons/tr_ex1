@@ -19,7 +19,7 @@ function generateSpanId(): string {
     crypto.randomFillSync(spanIdBuffer);
     return spanIdBuffer.toString('hex'); // 16 hex chars
 }
- 
+
 type LogDto = {
     level?: 'debug' | 'info' | 'warn' | 'error';
     service: string;
@@ -200,7 +200,7 @@ export class CustomLogger implements ICustomLogger {
         this.startTime = Date.now();
         this.dto.requestId = generateSpanId(); // Log ทั้งหมดใน service นี้สำหรับ request นี้
         this.dto.hostname = HOSTNAME; // ✅ ใช้ cached hostname
-        
+
         if (dto) {
             Object.assign(this.dto, dto); // ✅ เร็วกว่า spread operator
         }
@@ -211,7 +211,7 @@ export class CustomLogger implements ICustomLogger {
         // ✅ ใช้ nullish coalescing assignment
         this.dto.transactionId ??= generateSpanId(); // Log ของ operation เดียว (query DB, call API)
         this.dto.sessionId ??= generateTraceId(); // Log ทั้งหมดของ user request นี้ (ทุก service)
-        
+
         return this;
     }
 
@@ -259,25 +259,78 @@ export class CustomLogger implements ICustomLogger {
     }
 
 
+    private convertToStr(value: any): string {
+        if (value == null) {
+            return String(value);
+        }
+
+        const valueType = typeof value;
+
+        if (valueType === 'string') {
+            return value;
+        }
+
+        // ✅ Handle Buffer - convert to string
+        if (Buffer.isBuffer(value)) {
+            return value.toString('utf8');
+        }
+
+        if (valueType === 'object') {
+            try {
+                if (this.prettyPrint) {
+                    return JSON.stringify(value, this.jsonReplacer.bind(this), 2);
+                } else {
+                    return JSON.stringify(value, this.jsonReplacer.bind(this));
+                }
+            } catch {
+                return String(value);
+            }
+        }
+
+        try {
+            return String(value);
+        } catch {
+            return '';
+        }
+    }
+    // ✅ Custom replacer to handle MongoDB ObjectId and Buffer
+    private jsonReplacer(_key: string, value: any): any {
+        // Handle MongoDB ObjectId (has _bsontype or toHexString method)
+        if (value && typeof value === 'object') {
+            if (value._bsontype === 'ObjectId' || typeof value.toHexString === 'function') {
+                return value.toHexString ? value.toHexString() : String(value);
+            }
+            // Handle Buffer inside objects
+            if (Buffer.isBuffer(value)) {
+                return value.toString('utf8');
+            }
+            // Handle {type: 'Buffer', data: [...]} pattern
+            if (value.type === 'Buffer' && Array.isArray(value.data)) {
+                return Buffer.from(value.data).toString('utf8');
+            }
+        }
+        return value;
+    }
+
     // clone data and making new instance
-    private cloneData(data: any, maskingRules?: Array<MaskingRule>): any {
+    private cloneData(data: any, maskingRules?: Array<MaskingRule>): string {
         if (data == null) return data;
-        if (!maskingRules || maskingRules.length === 0) return data;
+        if (!maskingRules || maskingRules.length === 0) {
+            return data;
+        }
 
         const dataType = typeof data;
-        
+
         if (dataType === 'object') {
             try {
-                // ✅ ใช้ structuredClone ถ้ามี (Node 17+) หรือ JSON parse/stringify
-                const cloned = typeof structuredClone !== 'undefined' 
-                    ? structuredClone(data) 
-                    : JSON.parse(JSON.stringify(data));
+                // ✅ ใช้ JSON.stringify with replacer เพื่อจัดการ ObjectId และ Buffer
+                const cloned = JSON.parse(JSON.stringify(data, this.jsonReplacer.bind(this)));
                 return this.masker.mask(cloned, maskingRules);
             } catch {
                 return data;
             }
         }
-        
+
         if (dataType === 'string') {
             try {
                 const parsed = JSON.parse(data);
@@ -286,12 +339,12 @@ export class CustomLogger implements ICustomLogger {
                 return data;
             }
         }
-        
+
         return data;
     }
 
     info(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>) {
-        const msg = this.cloneData(data, maskingRules);
+        const msg = this.convertToStr(this.cloneData(data, maskingRules));
         const logDto: Partial<LogDto> = {
             ...this.dto,
             level: 'info',
@@ -310,7 +363,7 @@ export class CustomLogger implements ICustomLogger {
     }
 
     debug(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>) {
-        const msg = this.cloneData(data, maskingRules);
+        const msg = this.convertToStr(this.cloneData(data, maskingRules));
         const logDto: Partial<LogDto> = {
             ...this.dto,
             level: 'debug',
@@ -329,7 +382,7 @@ export class CustomLogger implements ICustomLogger {
     }
 
     error(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>) {
-        const msg = this.cloneData(data, maskingRules);
+        const msg = this.convertToStr(this.cloneData(data, maskingRules));
         const logDto: Partial<LogDto> = {
             ...this.dto,
             level: 'error',
@@ -365,7 +418,7 @@ export class CustomLogger implements ICustomLogger {
 
     flush(msg?: string) {
         const responseTime = Date.now() - this.startTime;
-        
+
         const logDto: Partial<LogDto> = {
             ...this.dto,
             level: 'info',
@@ -379,7 +432,7 @@ export class CustomLogger implements ICustomLogger {
 
         // ✅ ใช้ transport แทน stdout โดยตรง
         this.transport.info(logDto);
-        
+
         this.dto.additionalSummary = undefined;
         this.cleanUpSummary();
     }
@@ -396,11 +449,11 @@ export class CustomLogger implements ICustomLogger {
 
     flushError(stack: any) {
         const responseTime = Date.now() - this.startTime;
-        
+
         // ✅ กำหนด resultCode และ resultMessage ก่อน
         let resultCode = '50000';
         let resultMessage: string;
-        
+
         if (stack?.code) {
             const code = String(stack.code);
             resultCode = code.padEnd(5, '0').substring(0, 5);
@@ -424,7 +477,7 @@ export class CustomLogger implements ICustomLogger {
         } else {
             this.transport.info(logDto);
         }
-        
+
         this.dto.additionalSummary = undefined;
         this.cleanUpSummary();
     }

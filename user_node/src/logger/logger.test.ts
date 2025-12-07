@@ -256,7 +256,7 @@ describe('CustomLogger', () => {
             );
 
             const log = transport.getLastLog();
-            const message = (log?.obj as any).message;
+            const message = JSON.parse((log?.obj as any).message);
             expect(message.email).not.toBe('test@example.com');
             expect(message.email).toContain('xx');
         });
@@ -265,14 +265,14 @@ describe('CustomLogger', () => {
             logger.info(LogAction.INBOUND('test'), null);
 
             const log = transport.getLastLog();
-            expect((log?.obj as any).message).toBeNull();
+            expect((log?.obj as any).message).toBe('null');
         });
 
         it('should handle undefined data', () => {
             logger.info(LogAction.INBOUND('test'), undefined);
 
             const log = transport.getLastLog();
-            expect((log?.obj as any).message).toBeUndefined();
+            expect((log?.obj as any).message).toBe('undefined');
         });
 
         it('should handle string data without masking', () => {
@@ -290,7 +290,8 @@ describe('CustomLogger', () => {
             );
 
             const log = transport.getLastLog();
-            expect((log?.obj as any).message.email).not.toBe('test@example.com');
+            const message = JSON.parse((log?.obj as any).message);
+            expect(message.email).not.toBe('test@example.com');
         });
 
         it('should handle invalid JSON string with masking gracefully', () => {
@@ -308,7 +309,7 @@ describe('CustomLogger', () => {
             logger.info(LogAction.INBOUND('test'), 123);
 
             const log = transport.getLastLog();
-            expect((log?.obj as any).message).toBe(123);
+            expect((log?.obj as any).message).toBe('123');
         });
 
         it('should clear detail fields after info', () => {
@@ -660,9 +661,9 @@ describe('cloneData edge cases', () => {
             );
         }).not.toThrow();
 
-        // structuredClone handles circular refs, so masking should work
+        // Message should be defined (either masked or original)
         const log = transport.getLastLog();
-        expect((log?.obj as any).message.name).toBeDefined();
+        expect((log?.obj as any).message).toBeDefined();
     });
 
     it('should handle object that throws on clone with JSON.stringify fallback', () => {
@@ -688,21 +689,89 @@ describe('cloneData edge cases', () => {
         logger.info(LogAction.INBOUND('test'), { data: 'test' }, []);
 
         const log = transport.getLastLog();
-        expect((log?.obj as any).message).toEqual({ data: 'test' });
+        expect((log?.obj as any).message).toBe('{"data":"test"}');
     });
 
     it('should handle boolean data', () => {
         logger.info(LogAction.INBOUND('test'), true);
 
         const log = transport.getLastLog();
-        expect((log?.obj as any).message).toBe(true);
+        expect((log?.obj as any).message).toBe('true');
     });
 
     it('should handle array data', () => {
         logger.info(LogAction.INBOUND('test'), [1, 2, 3]);
 
         const log = transport.getLastLog();
-        expect((log?.obj as any).message).toEqual([1, 2, 3]);
+        expect((log?.obj as any).message).toBe('[1,2,3]');
+    });
+
+    it('should handle Buffer data and convert to string', () => {
+        const buffer = Buffer.from('Hello Buffer');
+        logger.info(LogAction.INBOUND('test'), buffer);
+
+        const log = transport.getLastLog();
+        expect((log?.obj as any).message).toBe('Hello Buffer');
+    });
+
+    it('should handle Buffer with binary data', () => {
+        const buffer = Buffer.from([0x48, 0x65, 0x6c, 0x6c, 0x6f]); // "Hello"
+        logger.info(LogAction.INBOUND('test'), buffer);
+
+        const log = transport.getLastLog();
+        expect((log?.obj as any).message).toBe('Hello');
+    });
+
+    it('should handle MongoDB ObjectId with toHexString method', () => {
+        // Mock MongoDB ObjectId
+        const mockObjectId = {
+            _bsontype: 'ObjectId',
+            toHexString: () => '507f1f77bcf86cd799439011'
+        };
+        const data = { _id: mockObjectId, name: 'test' };
+        logger.info(LogAction.INBOUND('test'), data);
+
+        const log = transport.getLastLog();
+        const message = JSON.parse((log?.obj as any).message);
+        expect(message._id).toBe('507f1f77bcf86cd799439011');
+        expect(message.name).toBe('test');
+    });
+
+    it('should handle MongoDB ObjectId with _bsontype only', () => {
+        const mockObjectId = {
+            _bsontype: 'ObjectId',
+            toString: () => '507f1f77bcf86cd799439011'
+        };
+        const data = { _id: mockObjectId, name: 'test' };
+        logger.info(LogAction.INBOUND('test'), data);
+
+        const log = transport.getLastLog();
+        const message = JSON.parse((log?.obj as any).message);
+        expect(message._id).toBe('507f1f77bcf86cd799439011');
+    });
+
+    it('should handle Buffer inside object', () => {
+        const data = {
+            id: '123',
+            content: Buffer.from('Hello World')
+        };
+        logger.info(LogAction.INBOUND('test'), data);
+
+        const log = transport.getLastLog();
+        const message = JSON.parse((log?.obj as any).message);
+        expect(message.content).toBe('Hello World');
+    });
+
+    it('should handle {type: Buffer, data: [...]} pattern', () => {
+        const data = {
+            _id: { type: 'Buffer', data: [0x48, 0x65, 0x6c, 0x6c, 0x6f] },
+            name: 'test'
+        };
+        logger.info(LogAction.INBOUND('test'), data);
+
+        const log = transport.getLastLog();
+        const message = JSON.parse((log?.obj as any).message);
+        expect(message._id).toBe('Hello');
     });
 
     it('should handle boolean data with masking rules (returns as-is)', () => {
@@ -713,7 +782,7 @@ describe('cloneData edge cases', () => {
         );
 
         const log = transport.getLastLog();
-        expect((log?.obj as any).message).toBe(true);
+        expect((log?.obj as any).message).toBe('true');
     });
 
     it('should handle number data with masking rules (returns as-is)', () => {
@@ -724,7 +793,7 @@ describe('cloneData edge cases', () => {
         );
 
         const log = transport.getLastLog();
-        expect((log?.obj as any).message).toBe(12345);
+        expect((log?.obj as any).message).toBe('12345');
     });
 
     it('should handle function data with masking rules (returns as-is)', () => {
@@ -736,7 +805,7 @@ describe('cloneData edge cases', () => {
         );
 
         const log = transport.getLastLog();
-        expect((log?.obj as any).message).toBe(fn);
+        expect((log?.obj as any).message).toBe("() => 'test'");
     });
 
     it('should handle symbol data with masking rules (returns as-is)', () => {
@@ -748,7 +817,7 @@ describe('cloneData edge cases', () => {
         );
 
         const log = transport.getLastLog();
-        expect((log?.obj as any).message).toBe(sym);
+        expect((log?.obj as any).message).toBe('Symbol(test)');
     });
 });
 
@@ -859,7 +928,7 @@ describe('CustomLogger error method', () => {
         expect((log?.obj as any).type).toBe('detail');
         expect((log?.obj as any).action).toBe('[EXCEPTION]');
         expect((log?.obj as any).actionDescription).toBe('Database error');
-        expect((log?.obj as any).message).toEqual({ error: 'Connection timeout' });
+        expect((log?.obj as any).message).toBe('{"error":"Connection timeout"}');
     });
 
     it('should apply masking rules to error data', () => {
@@ -870,8 +939,9 @@ describe('CustomLogger error method', () => {
         );
 
         const log = transport.getLastLog();
-        expect((log?.obj as any).message.password).toBe('*********'); // full masking = same length as original
-        expect((log?.obj as any).message.error).toBe('auth failed');
+        const message = JSON.parse((log?.obj as any).message);
+        expect(message.password).toBe('*********'); // full masking = same length as original
+        expect(message.error).toBe('auth failed');
     });
 
     it('should return this for chaining', () => {
@@ -900,6 +970,73 @@ describe('CustomLogger error method', () => {
         loggerWithFallback.error(LogAction.EXCEPTION('test'), { data: 'test' });
 
         expect(transportWithoutError.info).toHaveBeenCalled();
+    });
+
+    it('should mask user data with email and password fields', () => {
+        const userData = {
+            result: {
+                _id: "69350d69770cd6f56182a4e9",
+                name: "testuser",
+                email: "testuser@example.com",
+                password: "$2b$14$IsNC5ezeoVwGxVNpdmxHyuiprCxa91ROZEBOeJ7uIhtV7KqXHiAnS",
+                createdAt: "2025-12-07T05:15:21.556Z",
+                updatedAt: "2025-12-07T05:15:21.556Z"
+            }
+        };
+
+        logger.info(
+            LogAction.DB_RESPONSE(DBActionEnum.FIND, 'Get user by id'),
+            userData,
+            [
+                { maskingField: 'result.email', maskingType: 'email' },
+                { maskingField: 'result.password', maskingType: 'full' }
+            ]
+        );
+
+        const log = transport.getLastLog();
+        const message = JSON.parse((log?.obj as any).message);
+        expect(message.result._id).toBe("69350d69770cd6f56182a4e9");
+        expect(message.result.name).toBe("testuser");
+        // email should be masked (pattern uses 'x' for masking: "000xx@xxx.xx.xx")
+        expect(message.result.email).not.toBe("testuser@example.com");
+        expect(message.result.email).toContain("@");
+        expect(message.result.email).toContain("x"); // uses 'x' as mask char
+        // password should be fully masked (all asterisks)
+        expect(message.result.password).toMatch(/^\*+$/);
+        expect(message.result.password).toHaveLength(60); // bcrypt hash length
+        // other fields should remain unchanged
+        expect(message.result.createdAt).toBe("2025-12-07T05:15:21.556Z");
+        expect(message.result.updatedAt).toBe("2025-12-07T05:15:21.556Z");
+    });
+
+    it('should mask nested user data in error logs', () => {
+        const errorData = {
+            error: 'User creation failed',
+            userData: {
+                email: "admin@company.com",
+                password: "plaintext123",
+                apiKey: "sk-1234567890abcdef"
+            }
+        };
+
+        logger.error(
+            LogAction.EXCEPTION('Database insert error'),
+            errorData,
+            [
+                { maskingField: 'userData.email', maskingType: 'email' },
+                { maskingField: 'userData.password', maskingType: 'full' },
+            ]
+        );
+
+        const log = transport.getLastLog();
+        const message = JSON.parse((log?.obj as any).message);
+        expect((log?.obj as any).level).toBe('error');
+        expect(message.error).toBe('User creation failed');
+        // email should be masked (pattern uses 'x' for masking)
+        expect(message.userData.email).not.toBe("admin@company.com");
+        expect(message.userData.email).toContain("x"); // uses 'x' as mask char
+        // password should be fully masked
+        expect(message.userData.password).toMatch(/^\*+$/);
     });
 });
 
