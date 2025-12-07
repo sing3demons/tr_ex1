@@ -1,6 +1,7 @@
 import type { IAuthRepository } from "../repository/user.repository.js";
 import bcrypt from "bcryptjs";
 import type { RegisterInput } from "../schema/user.schema.js";
+import jwt from "jsonwebtoken";
 
 interface IUser {
     name: string;
@@ -32,6 +33,23 @@ class UserService {
         const result = await this.userRepository.createUser(newUser);
 
         return result;
+    }
+
+    public async Login(email: string, password: string) {
+        const user = await this.userRepository.findUserByEmail(email);
+        if (!user) {
+            throw new Error('User not found');
+        }
+
+        const isPasswordValid = await bcrypt.compare(password, user.password);
+        if (!isPasswordValid) {
+            throw new Error('Invalid password');
+        }
+
+
+        const token = jwt.sign({ aud: "auth:8080", sub: user._id, email: user.email }, process.env.JWT_SECRET || "xxxxx", { expiresIn: '1h' })
+
+        return token;
     }
 }
 

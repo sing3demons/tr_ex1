@@ -208,8 +208,6 @@ export class CustomLogger implements ICustomLogger {
         this.transport = options?.transport ?? CustomLogger.sharedTransport;
         this.prettyPrint = options?.prettyPrint ?? false;
 
-        this.startTime = Date.now();
-        this.dto.requestId = generateSpanId(); // Log ทั้งหมดใน service นี้สำหรับ request นี้
         this.dto.hostname = HOSTNAME; // ✅ ใช้ cached hostname
 
         if (dto) {
@@ -222,6 +220,8 @@ export class CustomLogger implements ICustomLogger {
         // ✅ ใช้ nullish coalescing assignment
         this.dto.transactionId ??= generateSpanId(); // Log ของ operation เดียว (query DB, call API)
         this.dto.sessionId ??= generateTraceId(); // Log ทั้งหมดของ user request นี้ (ทุก service)
+        this.startTime = Date.now();
+        this.dto.requestId = generateSpanId(); // Log ทั้งหมดใน service นี้สำหรับ request นี้
 
         return this;
     }
@@ -513,7 +513,6 @@ export class CustomLogger implements ICustomLogger {
 // logger.init({
 //     service: 'UserService',
 //     version: '1.0.0',
-//     type: 'summary',
 //     module: 'AuthModule',
 //     sessionId: 'x',
 //     transactionId: 'x',

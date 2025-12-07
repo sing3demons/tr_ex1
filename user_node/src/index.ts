@@ -4,7 +4,8 @@ import { type Server } from 'http';
 import { AuthHandler } from './controller/auth.controller.js';
 import AuthRepository from './repository/user.repository.js';
 import { UserService } from './service/user.service.js';
-
+import { CustomLogger } from './logger/logger.js';
+import pkg from "../package.json" with { type: "json" };
 
 async function main() {
     const mongo = await connectToMongoDb(process.env.MONGODB_URI || 'mongodb://localhost:27017');
@@ -13,6 +14,10 @@ async function main() {
     app.use(express.urlencoded({ extended: true }));
     const port = process.env.PORT || 3000;
 
+    const customLogger = new CustomLogger({
+        service: process.env.SERVICE_NAME || pkg?.name || 'user_node_service',
+        version: process.env.VERSION || pkg?.version || '1.0.0',
+    })
 
     app.get('/', (req: Request, res: Response) => {
         res.send('Hello, World!');
@@ -22,10 +27,11 @@ async function main() {
         res.json({ status: 'OK' });
     });
 
-    const authRepository = new AuthRepository(mongo);
+    const authRepository = new AuthRepository(mongo, customLogger);
     const userService = new UserService(authRepository);
-    const authHandler = new AuthHandler(userService);
-    app.post('/register', authHandler.registerUser.bind(authHandler));
+    const authHandler = new AuthHandler(userService, customLogger);
+    app.post('/register', authHandler.registerUser);
+    app.post('/login', authHandler.loginUser);
 
     const server = app.listen(port);
     // You can add initialization code here if needed
