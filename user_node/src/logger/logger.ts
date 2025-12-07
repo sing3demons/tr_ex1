@@ -69,6 +69,7 @@ interface ILogActionType {
 export enum DBActionEnum {
     FIND = 'FIND',
     READ = 'READ',
+    CREATE = 'CREATE',
     INSERT = 'INSERT',
     UPDATE = 'UPDATE',
     DELETE = 'DELETE',
