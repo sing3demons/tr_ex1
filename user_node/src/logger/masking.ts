@@ -20,6 +20,12 @@ export interface MaskingConfig {
 }
 
 const defaultConfig = {
+    "password": [
+        {
+            "condition_reg": "^.+$",
+            "mask_pattern": "**********"
+        }
+    ],
     "msisdn": [
         { condition_reg: "^(0)(\\d){9}$", mask_pattern: "*000xxx0000" },
         { condition_reg: "^(66)(\\d){9}$", mask_pattern: "0000xxx*" },

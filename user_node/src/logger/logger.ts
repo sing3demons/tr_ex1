@@ -60,7 +60,6 @@ type LogDtoPartial = {
     userId?: string | undefined;
 }
 
-
 interface ILogActionType {
     action: string;
     description?: string | undefined;
