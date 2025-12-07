@@ -1,17 +1,16 @@
 import express, { type Request, type Response } from 'express';
 import { connectToMongoDb } from './db.js';
 import { type Server } from 'http';
+import { AuthHandler } from './controller/auth.controller.js';
+import AuthRepository from './repository/user.repository.js';
+import { UserService } from './service/user.service.js';
 
-interface IUser {
-    id: string;
-    name: string;
-    email: string;
-    password: string;
-}
 
 async function main() {
     const mongo = await connectToMongoDb(process.env.MONGODB_URI || 'mongodb://localhost:27017');
     const app = express();
+    app.use(express.json());
+    app.use(express.urlencoded({ extended: true }));
     const port = process.env.PORT || 3000;
 
 
@@ -22,6 +21,11 @@ async function main() {
     app.get('/healthz', (req: Request, res: Response) => {
         res.json({ status: 'OK' });
     });
+
+    const authRepository = new AuthRepository(mongo);
+    const userService = new UserService(authRepository);
+    const authHandler = new AuthHandler(userService);
+    app.post('/register', authHandler.registerUser.bind(authHandler));
 
     const server = app.listen(port);
     // You can add initialization code here if needed
@@ -37,6 +41,7 @@ async function main() {
 
 (async () => {
     // You can add initialization code here if needed
+    console.log('Starting application...');
     main().catch((error) => {
         console.error('Error during initialization:', error);
         process.exit(1);
