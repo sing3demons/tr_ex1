@@ -465,11 +465,18 @@ export class CustomLogger implements ICustomLogger {
         let resultCode = '50000';
         let resultMessage: string;
 
+
         if (stack?.code) {
             const code = String(stack.code);
             resultCode = code.padEnd(5, '0').substring(0, 5);
         }
-        resultMessage = stack?.message ?? JSON.stringify(stack);
+
+        if (this.dto?.additionalSummary?.["resultMessage"]) {
+            resultMessage = String(this.dto.additionalSummary["resultMessage"]);
+            this.dto.additionalSummary["resultMessage"] = undefined;
+        } else {
+            resultMessage = stack?.message ?? JSON.stringify(stack);
+        }
 
         const logDto: Partial<LogDto> = {
             ...this.dto,
@@ -481,6 +488,14 @@ export class CustomLogger implements ICustomLogger {
             responseTime,
             ...this.dto.additionalSummary, // ✅ spread additionalSummary directly
         };
+
+        if (stack?.errorStack) {
+            logDto.errorStack = stack.errorStack;
+        }
+
+        if (this.dto?.additionalSummary && Object.keys(this.dto.additionalSummary).length > 0) {
+            Object.assign(logDto, this.dto.additionalSummary);
+        }
 
         // ✅ ใช้ transport แทน stdout โดยตรง
         if (this.transport.error) {
