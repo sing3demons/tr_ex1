@@ -20,6 +20,7 @@ function generateSpanId(): string {
     return spanIdBuffer.toString('hex'); // 16 hex chars
 }
 
+
 type LogDto = {
     level?: 'debug' | 'info' | 'warn' | 'error';
     service: string;
@@ -48,6 +49,17 @@ type LogDto = {
 
     additionalSummary?: Record<string, any> | undefined;
 }
+type LogDtoPartial = {
+    service?: string;
+    version?: string;
+    hostname?: string;
+    module?: string;
+    sessionId?: string;
+    transactionId?: string;
+    requestId?: string;
+    userId?: string | undefined;
+}
+
 
 interface ILogActionType {
     action: string;
@@ -151,7 +163,7 @@ export interface ICustomLogger {
     error(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>): ICustomLogger;
     flush(msg?: string): void;
     flushError(stack: any): void;
-    init(dto: Omit<LogDto, 'timestamp' | 'level' | 'requestId'>): ICustomLogger;
+    init(dto: LogDtoPartial): ICustomLogger;
     update<K extends Exclude<keyof LogDto, 'level' | 'timestamp' | 'service' | 'version' | 'requestId'>>(key: K, value: LogDto[K]): ICustomLogger;
     setDependencyMetadata(meta: LogDependencyMetadata): ICustomLogger;
     setSummaryLogAdditionalInfo(key: string, value: any): ICustomLogger;
@@ -205,7 +217,7 @@ export class CustomLogger implements ICustomLogger {
             Object.assign(this.dto, dto); // ✅ เร็วกว่า spread operator
         }
     }
-    init(dto: Omit<LogDto, 'timestamp' | 'level' | 'requestId'>) {
+    init(dto: LogDtoPartial) {
         Object.assign(this.dto, dto); // ✅ เร็วกว่า spread operator
 
         // ✅ ใช้ nullish coalescing assignment

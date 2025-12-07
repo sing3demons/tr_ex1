@@ -23,8 +23,8 @@ describe('CustomLogger', () => {
         });
 
         it('should create logger with initial dto', () => {
-            const loggerWithDto = new CustomLogger({ service: 'TestService', version: '1.0.0' }, { transport });
-            loggerWithDto.init({ service: 'TestService', version: '1.0.0', hostname: 'test', sessionId: 'sess', transactionId: 'tx' });
+            const loggerWithDto = new CustomLogger({ service: 'TestService', version: '1.0.0', hostname: 'test' }, { transport });
+            loggerWithDto.init({  sessionId: 'sess', transactionId: 'tx' });
             loggerWithDto.info(LogAction.INBOUND('test'), { data: 'test' });
 
             const log = transport.getLastLog();
@@ -56,7 +56,7 @@ describe('CustomLogger', () => {
 
             logger.info(LogAction.INBOUND('test'), { data: 'test' });
             const log = transport.getLastLog();
-            
+
             expect((log?.obj as any).service).toBe('TestService');
             expect((log?.obj as any).version).toBe('1.0.0');
         });
@@ -71,7 +71,7 @@ describe('CustomLogger', () => {
 
             logger.info(LogAction.INBOUND('test'), {});
             const log = transport.getLastLog();
-            
+
             expect((log?.obj as any).transactionId).toBeDefined();
             expect((log?.obj as any).transactionId).toHaveLength(16); // spanId = 8 bytes = 16 hex chars
         });
@@ -85,7 +85,7 @@ describe('CustomLogger', () => {
 
             logger.info(LogAction.INBOUND('test'), {});
             const log = transport.getLastLog();
-            
+
             expect((log?.obj as any).sessionId).toBeDefined();
             expect((log?.obj as any).sessionId).toHaveLength(32); // traceId = 16 bytes = 32 hex chars
         });
@@ -98,7 +98,7 @@ describe('CustomLogger', () => {
                 sessionId: 'x',
                 transactionId: 'x',
             });
-            
+
             expect(result).toBe(logger);
         });
     });
@@ -315,10 +315,10 @@ describe('CustomLogger', () => {
         it('should clear detail fields after info', () => {
             logger.setDependencyMetadata({ dependency: 'test', responseTime: 100 });
             logger.info(LogAction.INBOUND('first'), {});
-            
+
             logger.info(LogAction.INBOUND('second'), {});
             const log = transport.getLastLog();
-            
+
             expect((log?.obj as any).dependency).toBeUndefined();
             expect((log?.obj as any).responseTime).toBeUndefined();
         });
@@ -400,7 +400,7 @@ describe('CustomLogger', () => {
         it('should cleanup after flush', () => {
             logger.setSummaryLogAdditionalInfo('temp', 'value');
             logger.flush();
-            
+
             // Create new logger state
             logger.init({ service: 'Test2', version: '2.0.0', hostname: 'h2', sessionId: 's2', transactionId: 't2' });
             logger.flush();
@@ -481,9 +481,9 @@ describe('CustomLogger', () => {
             };
             const loggerNoError = new CustomLogger(undefined, { transport: noErrorTransport });
             loggerNoError.init({ service: 'Test', version: '1.0.0', hostname: 'h', sessionId: 's', transactionId: 't' });
-            
+
             loggerNoError.flushError({ message: 'error' });
-            
+
             expect(noErrorTransport.info).toHaveBeenCalled();
         });
     });
@@ -611,7 +611,7 @@ describe('MockTransport', () => {
     it('should get last log', () => {
         mockTransport.info({ first: 1 });
         mockTransport.info({ second: 2 });
-        
+
         const last = mockTransport.getLastLog();
         expect((last?.obj as any).second).toBe(2);
     });
@@ -632,7 +632,7 @@ describe('MockTransport', () => {
 
     it('should check if log contains message', () => {
         mockTransport.info({ message: 'hello world' });
-        
+
         expect(mockTransport.hasLogWithMessage('hello')).toBe(true);
         expect(mockTransport.hasLogWithMessage('goodbye')).toBe(false);
     });
@@ -830,15 +830,15 @@ describe('DefaultTransport', () => {
     beforeEach(() => {
         stdoutOutput = [];
         stderrOutput = [];
-        
+
         originalStdoutWrite = process.stdout.write;
         originalStderrWrite = process.stderr.write;
-        
+
         process.stdout.write = ((chunk: string) => {
             stdoutOutput.push(chunk);
             return true;
         }) as any;
-        
+
         process.stderr.write = ((chunk: string) => {
             stderrOutput.push(chunk);
             return true;
@@ -861,8 +861,8 @@ describe('DefaultTransport', () => {
     });
 
     it('should write debug log to stdout', () => {
-        const logger = new CustomLogger();
-        logger.init({ service: 'Test', version: '1.0.0', hostname: 'h', sessionId: 's', transactionId: 't' });
+        const logger = new CustomLogger({ service: 'Test', version: '1.0.0', hostname: 'h', sessionId: 's', transactionId: 't' });
+        logger.init({ sessionId: 's', transactionId: 't' });
         logger.debug(LogAction.INBOUND('test'), { data: 'debug' });
 
         expect(stdoutOutput.length).toBeGreaterThan(0);
@@ -871,8 +871,8 @@ describe('DefaultTransport', () => {
     });
 
     it('should write flush log to stdout', () => {
-        const logger = new CustomLogger();
-        logger.init({ service: 'Test', version: '1.0.0', hostname: 'h', sessionId: 's', transactionId: 't' });
+        const logger = new CustomLogger({ service: 'Test', version: '1.0.0', hostname: 'h', sessionId: 's', transactionId: 't' });
+        logger.init({ sessionId: 's', transactionId: 't' });
         logger.flush('success');
 
         expect(stdoutOutput.length).toBeGreaterThan(0);
@@ -881,8 +881,12 @@ describe('DefaultTransport', () => {
     });
 
     it('should write flushError log to stderr', () => {
-        const logger = new CustomLogger();
-        logger.init({ service: 'Test', version: '1.0.0', hostname: 'h', sessionId: 's', transactionId: 't' });
+        const logger = new CustomLogger({
+            service: 'Test',
+            version: '1.0.0',
+            hostname: 'h',
+        });
+        logger.init({ sessionId: 's', transactionId: 't' });
         logger.flushError({ message: 'error' });
 
         expect(stderrOutput.length).toBeGreaterThan(0);
