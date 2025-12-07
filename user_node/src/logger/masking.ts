@@ -75,7 +75,20 @@ export interface MaskingRule {
 }
 
 export class MaskingService {
+    // ✅ Cache compiled RegExp เพื่อไม่ต้องสร้างใหม่ทุกครั้ง
+    private regexCache: Map<string, RegExp> = new Map();
+
     constructor(private readonly config: MaskingConfig = defaultConfig as unknown as MaskingConfig) { }
+
+    // ✅ เพิ่ม method สำหรับ cache RegExp
+    private getRegExp(pattern: string): RegExp {
+        let regex = this.regexCache.get(pattern);
+        if (!regex) {
+            regex = new RegExp(pattern);
+            this.regexCache.set(pattern, regex);
+        }
+        return regex;
+    }
 
     // =========================
     // ✅ Public API
@@ -167,7 +180,7 @@ export class MaskingService {
         if (!rules) return value;
 
         for (const rule of rules) {
-            const reg = new RegExp(rule.condition_reg);
+            const reg = this.getRegExp(rule.condition_reg); // ✅ ใช้ cached RegExp
             if (reg.test(value)) {
                 return this.maskByPattern(value, rule.mask_pattern);
             }
@@ -207,26 +220,31 @@ export class MaskingService {
     // ✅ Pattern Masking
     // =========================
     private maskByPattern(value: string, pattern: string): string {
+        const result: string[] = [];
         let valueIndex = 0;
-        let result = "";
+        const valueLen = value.length;
+        const patternLen = pattern.length;
 
-        for (const ch of pattern) {
+        for (let i = 0; i < patternLen; i++) {
+            const ch = pattern[i]!;
             if (ch === "0") {
-                result += value[valueIndex] ?? "";
+                if (valueIndex < valueLen) {
+                    result.push(value[valueIndex]!);
+                }
                 valueIndex++;
             }
             else if (ch === "x" || ch === "X" || ch === "*") {
-                result += ch;
+                result.push(ch);
                 valueIndex++;
             }
             else {
-                result += ch;
+                result.push(ch);
                 const pos = value.indexOf(ch, valueIndex);
                 if (pos !== -1) valueIndex = pos + 1;
             }
         }
 
-        return result;
+        return result.join("");
     }
 
     // =========================

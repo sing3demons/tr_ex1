@@ -1,24 +1,32 @@
 import { MaskingService, type MaskingRule } from "./masking.js";
 import crypto from 'crypto';
 import os from 'os';
+const endOfLine = os.EOL;
+
+// ✅ Cache hostname เพราะไม่เปลี่ยนแปลง
+const HOSTNAME = os.hostname();
+
+// ✅ Pre-allocate buffer สำหรับ random bytes
+const traceIdBuffer = Buffer.allocUnsafe(16);
+const spanIdBuffer = Buffer.allocUnsafe(8);
 
 function generateTraceId(): string {
-    return crypto.randomBytes(16).toString('hex'); // 32 hex chars
+    crypto.randomFillSync(traceIdBuffer);
+    return traceIdBuffer.toString('hex'); // 32 hex chars
 }
 
 function generateSpanId(): string {
-    return crypto.randomBytes(8).toString('hex'); // 16 hex chars
+    crypto.randomFillSync(spanIdBuffer);
+    return spanIdBuffer.toString('hex'); // 16 hex chars
 }
-type baseLogger = {
-    log(message: string): void;
-}
+ 
 type LogDto = {
-    level: 'info' | 'warn' | 'error';
+    level?: 'debug' | 'info' | 'warn' | 'error';
     service: string;
     version: string;
     hostname: string;
-    type: 'detail' | 'summary';
-    module: string;
+    type?: 'detail' | 'summary';
+    module?: string;
 
     sessionId: string;
     transactionId: string;
@@ -49,6 +57,7 @@ interface ILogActionType {
 
 export enum DBActionEnum {
     FIND = 'FIND',
+    READ = 'READ',
     INSERT = 'INSERT',
     UPDATE = 'UPDATE',
     DELETE = 'DELETE',
@@ -104,28 +113,105 @@ export interface LogDependencyMetadata {
     resultCode?: string;
     resultFlag?: string;
 }
-class CustomLogger {
+
+// ✅ Interface สำหรับ external logger (pino, winston, etc.)
+export interface ILogTransport {
+    info(obj: object): void;
+    debug(obj: object): void;
+    warn?(obj: object): void;
+    error?(obj: object): void;
+}
+
+// ✅ Default transport ใช้ stdout
+export class DefaultTransport implements ILogTransport {
+    info(obj: object): void {
+        process.stdout.write(JSON.stringify(obj) + endOfLine);
+    }
+    debug(obj: object): void {
+        process.stdout.write(JSON.stringify(obj) + endOfLine);
+    }
+    warn(obj: object): void {
+        process.stdout.write(JSON.stringify(obj) + endOfLine);
+    }
+    error(obj: object): void {
+        process.stderr.write(JSON.stringify(obj) + endOfLine);
+    }
+}
+
+// ✅ Logger options สำหรับ configuration
+export interface LoggerOptions {
+    transport?: ILogTransport;
+    masker?: MaskingService;
+    prettyPrint?: boolean;
+}
+
+export interface ICustomLogger {
+    info(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>): ICustomLogger;
+    debug(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>): ICustomLogger;
+    error(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>): ICustomLogger;
+    flush(msg?: string): void;
+    flushError(stack: any): void;
+    init(dto: Omit<LogDto, 'timestamp' | 'level' | 'requestId'>): ICustomLogger;
+    update<K extends Exclude<keyof LogDto, 'level' | 'timestamp' | 'service' | 'version' | 'requestId'>>(key: K, value: LogDto[K]): ICustomLogger;
+    setDependencyMetadata(meta: LogDependencyMetadata): ICustomLogger;
+    setSummaryLogAdditionalInfo(key: string, value: any): ICustomLogger;
+    addCustomField<K extends string, V>(key: K, value: V): ICustomLogger;
+}
+export class CustomLogger implements ICustomLogger {
     private dto: Partial<LogDto> = {};
-    private startTime: number | null = null;
+    private startTime: number = 0;
 
-    constructor(dto?: LogDto, private readonly masker: MaskingService = new MaskingService()) {
+    // ✅ Reuse instances (singleton pattern)
+    private static readonly sharedMasker = new MaskingService();
+    private static readonly sharedTransport = new DefaultTransport();
+
+    private readonly masker: MaskingService;
+    private readonly transport: ILogTransport;
+    private readonly prettyPrint: boolean;
+
+    /**
+     * สร้าง CustomLogger instance
+     * @param dto - Initial log data
+     * @param options - Logger options (transport, masker, prettyPrint)
+     * 
+     * @example
+     * // ใช้กับ pino
+     * import pino from 'pino';
+     * const pinoLogger = pino();
+     * const logger = new CustomLogger(undefined, { transport: pinoLogger });
+     * 
+     * @example
+     * // ใช้กับ winston
+     * import winston from 'winston';
+     * const winstonLogger = winston.createLogger({ ... });
+     * const logger = new CustomLogger(undefined, { 
+     *   transport: {
+     *     info: (obj) => winstonLogger.info(obj),
+     *     debug: (obj) => winstonLogger.debug(obj),
+     *     error: (obj) => winstonLogger.error(obj),
+     *   }
+     * });
+     */
+    constructor(dto?: Partial<LogDto>, options?: LoggerOptions) {
+        this.masker = options?.masker ?? CustomLogger.sharedMasker;
+        this.transport = options?.transport ?? CustomLogger.sharedTransport;
+        this.prettyPrint = options?.prettyPrint ?? false;
+
         this.startTime = Date.now();
-        this.dto.requestId = generateSpanId() // Log ทั้งหมดใน service นี้สำหรับ request นี้
+        this.dto.requestId = generateSpanId(); // Log ทั้งหมดใน service นี้สำหรับ request นี้
+        this.dto.hostname = HOSTNAME; // ✅ ใช้ cached hostname
+        
         if (dto) {
-            this.dto = { ...dto };
+            Object.assign(this.dto, dto); // ✅ เร็วกว่า spread operator
         }
-
-        this.dto.hostname = os.hostname();
     }
     init(dto: Omit<LogDto, 'timestamp' | 'level' | 'requestId'>) {
-        this.dto = { ...this.dto, ...dto };
+        Object.assign(this.dto, dto); // ✅ เร็วกว่า spread operator
 
-        if (!this.dto.transactionId) {
-            this.dto.transactionId = generateSpanId() // Log ของ operation เดียว (query DB, call API)
-        }
-        if (!this.dto.sessionId) {
-            this.dto.sessionId = generateTraceId() // Log ทั้งหมดของ user request นี้ (ทุก service)
-        }
+        // ✅ ใช้ nullish coalescing assignment
+        this.dto.transactionId ??= generateSpanId(); // Log ของ operation เดียว (query DB, call API)
+        this.dto.sessionId ??= generateTraceId(); // Log ทั้งหมดของ user request นี้ (ทุก service)
+        
         return this;
     }
 
@@ -174,31 +260,34 @@ class CustomLogger {
 
 
     // clone data and making new instance
-    private cloneData(data: any, maskingRules?: Array<MaskingRule>): string {
-        if (!data || !maskingRules) return data;
+    private cloneData(data: any, maskingRules?: Array<MaskingRule>): any {
+        if (data == null) return data;
+        if (!maskingRules || maskingRules.length === 0) return data;
 
-        if (maskingRules && maskingRules.length > 0) {
-            // check type if object or array cloning else return data
-            switch (typeof data) {
-                case 'object':
-                    try {
-                        const obj = JSON.parse(JSON.stringify(data))
-                        return this.masker.mask(obj, maskingRules);
-                    } catch (error) {
-                        return data;
-                    }
-                case 'string':
-                    try {
-                        const strObj = JSON.parse(data)
-                        return this.masker.mask(strObj, maskingRules);
-                    } catch (error) {
-                        return data;
-                    }
-                default:
-                    return data;
+        const dataType = typeof data;
+        
+        if (dataType === 'object') {
+            try {
+                // ✅ ใช้ structuredClone ถ้ามี (Node 17+) หรือ JSON parse/stringify
+                const cloned = typeof structuredClone !== 'undefined' 
+                    ? structuredClone(data) 
+                    : JSON.parse(JSON.stringify(data));
+                return this.masker.mask(cloned, maskingRules);
+            } catch {
+                return data;
             }
         }
-        return data
+        
+        if (dataType === 'string') {
+            try {
+                const parsed = JSON.parse(data);
+                return this.masker.mask(parsed, maskingRules);
+            } catch {
+                return data;
+            }
+        }
+        
+        return data;
     }
 
     info(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>) {
@@ -214,42 +303,69 @@ class CustomLogger {
             timestamp: new Date(),
         };
 
-        // print log to console, format json one-liner
-        // console.log(`${JSON.stringify(logDto)}`);
-        process.stdout.write(`${JSON.stringify(logDto)}\n`);
+        // ✅ ใช้ transport แทน stdout โดยตรง
+        this.transport.info(logDto);
         this.clear();
         return this;
     }
-    private clear() {
 
-        if (this.dto.responseTime) {
-            this.dto.responseTime = undefined
+    debug(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>) {
+        const msg = this.cloneData(data, maskingRules);
+        const logDto: Partial<LogDto> = {
+            ...this.dto,
+            level: 'debug',
+            type: 'detail',
+            action: action.action,
+            actionDescription: action.description,
+            subAction: action.subAction,
+            message: msg,
+            timestamp: new Date(),
+        };
+
+        // ✅ ใช้ transport แทน stdout โดยตรง
+        this.transport.debug(logDto);
+        this.clear();
+        return this;
+    }
+
+    error(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>) {
+        const msg = this.cloneData(data, maskingRules);
+        const logDto: Partial<LogDto> = {
+            ...this.dto,
+            level: 'error',
+            type: 'detail',
+            action: action.action,
+            actionDescription: action.description,
+            subAction: action.subAction,
+            message: msg,
+            timestamp: new Date(),
+        };
+
+        // ✅ ใช้ transport.error ถ้ามี หรือ fallback เป็น info
+        if (this.transport.error) {
+            this.transport.error(logDto);
+        } else {
+            this.transport.info(logDto);
         }
-        if (this.dto.resultCode) {
-            this.dto.resultCode = undefined
-        }
-        if (this.dto.resultFlag) {
-            this.dto.resultFlag = undefined
-        }
-        if (this.dto.message) {
-            this.dto.message = undefined
-        }
-        if (this.dto.action) {
-            this.dto.action = undefined
-        }
-        if (this.dto.actionDescription) {
-            this.dto.actionDescription = undefined
-        }
-        if (this.dto.subAction) {
-            this.dto.subAction = undefined
-        }
-        if (this.dto.dependency) {
-            this.dto.dependency = undefined
-        }
+        this.clear();
+        return this;
+    }
+
+    // ✅ ปรับปรุง clear ให้เร็วขึ้น - ไม่ต้อง check condition
+    private clear() {
+        this.dto.responseTime = undefined;
+        this.dto.resultCode = undefined;
+        this.dto.resultFlag = undefined;
+        this.dto.message = undefined;
+        this.dto.action = undefined;
+        this.dto.actionDescription = undefined;
+        this.dto.subAction = undefined;
+        this.dto.dependency = undefined;
     }
 
     flush(msg?: string) {
-        const endTime = Date.now();
+        const responseTime = Date.now() - this.startTime;
+        
         const logDto: Partial<LogDto> = {
             ...this.dto,
             level: 'info',
@@ -257,84 +373,76 @@ class CustomLogger {
             resultCode: '20000',
             resultMessage: msg || 'Success',
             timestamp: new Date(),
-            responseTime: endTime - (this.startTime ?? endTime),
+            responseTime,
+            ...this.dto.additionalSummary, // ✅ spread additionalSummary directly
         };
 
-        if (this.dto.additionalSummary) {
-            Object.assign(logDto, this.dto.additionalSummary);
-        }
-
-        // print log to console, format json one-liner
-        // console.log(`${JSON.stringify(logDto)}`);
-        process.stdout.write(`${JSON.stringify(logDto)}\n`);
-        this.startTime = null
-
+        // ✅ ใช้ transport แทน stdout โดยตรง
+        this.transport.info(logDto);
+        
         this.dto.additionalSummary = undefined;
         this.cleanUpSummary();
     }
 
-    cleanUpSummary() {
-        const cloneDto = {
+    // ✅ รวม cleanup logic
+    private cleanUpSummary() {
+        this.dto = {
             service: this.dto.service,
             version: this.dto.version,
             hostname: this.dto.hostname,
         } as Partial<LogDto>;
-
-        this.dto = {}
-        this.dto = cloneDto
+        this.startTime = 0;
     }
 
     flushError(stack: any) {
-        const endTime = Date.now();
+        const responseTime = Date.now() - this.startTime;
+        
+        // ✅ กำหนด resultCode และ resultMessage ก่อน
+        let resultCode = '50000';
+        let resultMessage: string;
+        
+        if (stack?.code) {
+            const code = String(stack.code);
+            resultCode = code.padEnd(5, '0').substring(0, 5);
+        }
+        resultMessage = stack?.message ?? JSON.stringify(stack);
+
         const logDto: Partial<LogDto> = {
             ...this.dto,
-            level: 'info',
+            level: 'error',
             type: 'summary',
+            resultCode,
+            resultMessage,
             timestamp: new Date(),
-            responseTime: endTime - (this.startTime ?? endTime),
+            responseTime,
+            ...this.dto.additionalSummary, // ✅ spread additionalSummary directly
         };
 
-        if (this.dto.additionalSummary) {
-            Object.assign(logDto, this.dto.additionalSummary);
-        }
-
-        console.error('Logging error stack:', stack);
-
-        if (stack['code']) {
-            const code: string = stack['code'].toString();
-            logDto.resultCode = code.padEnd(5, '0').substring(0, 5);
+        // ✅ ใช้ transport แทน stdout โดยตรง
+        if (this.transport.error) {
+            this.transport.error(logDto);
         } else {
-            logDto.resultCode = '50000';
+            this.transport.info(logDto);
         }
-        if (stack['message']) {
-            logDto.resultMessage = stack['message'];
-        } else {
-            logDto.resultMessage = JSON.stringify(stack);
-        }
-
-        // print log to console, format json one-liner
-        // console.log(`${JSON.stringify(logDto)}`);
-        process.stdout.write(`${JSON.stringify(logDto)}\n`);
-        this.startTime = null
-
+        
         this.dto.additionalSummary = undefined;
         this.cleanUpSummary();
     }
 }
 
-const logger = new CustomLogger();
-logger.init({
-    service: 'UserService',
-    version: '1.0.0',
-    type: 'summary',
-    module: 'AuthModule',
-    sessionId: 'x',
-    transactionId: 'x',
-});
+// const logger = new CustomLogger();
+// logger.init({
+//     service: 'UserService',
+//     version: '1.0.0',
+//     type: 'summary',
+//     module: 'AuthModule',
+//     sessionId: 'x',
+//     transactionId: 'x',
+// });
 
-logger.info(LogAction.INBOUND('Received user registration request'), { userEmail: "test@example.com" }, [{
-    maskingField: "userEmail",
-    maskingType: "email",
-}]);
-logger.info(LogAction.OUTBOUND('Sending welcome email'), "endpoint: /send-email")
-logger.flush()
+// logger.info(LogAction.INBOUND('Received user registration request'), { userEmail: "test@example.com" }, [{
+//     maskingField: "userEmail",
+//     maskingType: "email",
+// }]);
+// logger.info(LogAction.OUTBOUND('Sending welcome email'), "endpoint: /send-email")
+// logger.flush()
