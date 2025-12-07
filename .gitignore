@@ -140,5 +140,7 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
 
+*-lock.yaml
+
 mongo_data
 pnpm-lock.yaml
