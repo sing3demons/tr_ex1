@@ -23,3 +23,14 @@ Content-Type: application/json
     "email": "testuser@example.com",
     "password": "password123"
 }
+
+###
+POST {{uri}}/login HTTP/1.1
+Content-Type: application/json
+x-session-id: "48431e55405104d2f801322f5b7c3b08"
+
+
+{
+    "email": "testuser@example.com",
+    "otp": "504682"
+}

@@ -51,21 +51,40 @@ class AuthHandler {
     }
 
     loginUser = async (req: Request, res: Response) => {
-        const logger = this.logger.init({ module: 'Login' })
+        const logger = this.logger.init({ module: 'Login', sessionId: req.headers['x-session-id'] as string })
+        res.setHeader('x-session-id', logger.sessionId());
         try {
             logger.info(LogAction.INBOUND("client request"), {
                 body: req.body,
                 headers: req.headers,
                 query: req.query
-            }, [{
-                maskingType: "password",
-                maskingField: "body.password"
-            }, {
-                maskingType: "email",
-                maskingField: "body.email"
-            }]);
-            const { email, password } = req.body;
-            const token = await this.userService.Login(email, password);
+            }, [
+                {
+                    maskingType: "password",
+                    maskingField: "body.password"
+                },
+                {
+                    maskingType: "email",
+                    maskingField: "body.email"
+                }
+            ]);
+            const { email, password, otp } = req.body;
+            let token: string;
+            if (email && !password) {
+                const result = await this.userService.loginEmailOtp(email, otp);
+                if (result === true) {
+                    logger.info(LogAction.OUTBOUND("OTP sent"), { message: 'OTP sent to email' });
+                    res.status(200).json({ message: 'OTP sent to email' });
+                    logger.flush()
+                    return
+                } else if (typeof result === 'string') {
+                    token = result;
+                } else {
+                    throw new Error('Invalid login attempt');
+                }
+            } else {
+                token = await this.userService.Login(email, password);
+            }
 
             logger.info(LogAction.OUTBOUND("user logged in"), { message: 'User logged in successfully', token });
             res.status(200).json({ accessToken: token });

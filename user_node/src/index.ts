@@ -6,6 +6,8 @@ import AuthRepository from './repository/user.repository.js';
 import { UserService } from './service/user.service.js';
 import { CustomLogger } from './logger/logger.js';
 import pkg from "../package.json" with { type: "json" };
+import { OtpRepository } from './repository/otp.repository.js';
+import { MailService } from './service/mail.service.js';
 
 async function main() {
     const mongo = await connectToMongoDb(process.env.MONGODB_URI || 'mongodb://localhost:27017');
@@ -28,10 +30,18 @@ async function main() {
     });
 
     const authRepository = new AuthRepository(mongo, customLogger);
-    const userService = new UserService(authRepository);
+    const otpRepository = new OtpRepository(mongo, customLogger);
+    const notificationsService = new MailService({
+        host: process.env.MAIL_HOST || 'localhost',
+        port: Number(process.env.MAIL_PORT) || 1025,
+        secure: false,
+    }, customLogger);
+
+    const userService = new UserService(authRepository, otpRepository, notificationsService);
     const authHandler = new AuthHandler(userService, customLogger);
     app.post('/register', authHandler.registerUser);
     app.post('/login', authHandler.loginUser);
+    app.post('/loginOtp', authHandler.loginUser);
 
     const server = app.listen(port);
     // You can add initialization code here if needed

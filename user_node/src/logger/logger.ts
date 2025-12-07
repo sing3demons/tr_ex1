@@ -109,6 +109,23 @@ export class LogAction {
         };
     }
 
+
+    static EXTERNAL_API_REQUEST(description: string, subAction?: string): ILogActionType {
+        return {
+            action: '[EXTERNAL_API_REQUEST]',
+            description,
+            subAction
+        };
+    }
+
+    static EXTERNAL_API_RESPONSE(description: string, subAction?: string): ILogActionType {
+        return {
+            action: '[EXTERNAL_API_RESPONSE]',
+            description,
+            subAction
+        };
+    }
+
     static EXCEPTION(description: string, subAction?: string): ILogActionType {
         return {
             action: '[EXCEPTION]',
@@ -167,6 +184,7 @@ export interface ICustomLogger {
     setDependencyMetadata(meta: LogDependencyMetadata): ICustomLogger;
     setSummaryLogAdditionalInfo(key: string, value: any): ICustomLogger;
     addCustomField<K extends string, V>(key: K, value: V): ICustomLogger;
+    sessionId(): string;
 }
 export class CustomLogger implements ICustomLogger {
     private dto: Partial<LogDto> = {};
@@ -224,6 +242,13 @@ export class CustomLogger implements ICustomLogger {
         this.dto.requestId = generateSpanId(); // Log ทั้งหมดใน service นี้สำหรับ request นี้
 
         return this;
+    }
+
+    sessionId(): string {
+        if (!this.dto.sessionId) {
+            this.dto.sessionId = generateTraceId();
+        }
+        return this.dto.sessionId || '';
     }
 
     // omit level, timestamp, service
