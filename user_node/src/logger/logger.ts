@@ -20,7 +20,6 @@ function generateSpanId(): string {
     return spanIdBuffer.toString('hex'); // 16 hex chars
 }
 
-
 type LogDto = {
     level?: 'debug' | 'info' | 'warn' | 'error';
     service: string;
