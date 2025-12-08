@@ -144,3 +144,4 @@ vite.config.ts.timestamp-*
 
 mongo_data
 pnpm-lock.yaml
+*.key
