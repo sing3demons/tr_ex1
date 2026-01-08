@@ -177,7 +177,7 @@ export interface ICustomLogger {
     info(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>): ICustomLogger;
     debug(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>): ICustomLogger;
     error(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>): ICustomLogger;
-    flush(msg?: string): void;
+    flush(code? : number, msg?: string): void;
     flushError(stack: any): void;
     init(dto: LogDtoPartial): ICustomLogger;
     update<K extends Exclude<keyof LogDto, 'level' | 'timestamp' | 'service' | 'version' | 'requestId'>>(key: K, value: LogDto[K]): ICustomLogger;
@@ -452,14 +452,14 @@ export class CustomLogger implements ICustomLogger {
         this.dto.dependency = undefined;
     }
 
-    flush(msg?: string) {
+    flush(code? : number, msg?: string) {
         const responseTime = Date.now() - this.startTime;
 
         const logDto: Partial<LogDto> = {
             ...this.dto,
             level: 'info',
             type: 'summary',
-            resultCode: '20000',
+            resultCode: code ? String(code).padEnd(5, '0').substring(0, 5) : '20000',
             resultMessage: msg || 'Success',
             timestamp: new Date(),
             responseTime,
