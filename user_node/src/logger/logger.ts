@@ -1,7 +1,15 @@
 import { MaskingService, type MaskingRule } from "./masking.js";
 import crypto from 'crypto';
 import os from 'os';
+import { AsyncLocalStorage } from 'node:async_hooks';
 const endOfLine = os.EOL;
+
+// ✅ Per-request isolated state เก็บใน AsyncLocalStorage
+interface RequestLogState {
+    dto: Partial<LogDto>;
+    startTime: number;
+}
+const requestLogState = new AsyncLocalStorage<RequestLogState>();
 
 // ✅ Cache hostname เพราะไม่เปลี่ยนแปลง
 const HOSTNAME = os.hostname();
@@ -190,6 +198,13 @@ export class CustomLogger implements ICustomLogger {
     private dto: Partial<LogDto> = {};
     private startTime: number = 0;
 
+    // ✅ ดึง per-request state จาก AsyncLocalStorage, fallback เป็น instance state
+    private getState(): { dto: Partial<LogDto>; startTime: number } {
+        const state = requestLogState.getStore();
+        if (state) return state;
+        return { dto: this.dto, startTime: this.startTime };
+    }
+
     // ✅ Reuse instances (singleton pattern)
     private static readonly sharedMasker = new MaskingService();
     private static readonly sharedTransport = new DefaultTransport();
@@ -233,55 +248,66 @@ export class CustomLogger implements ICustomLogger {
         }
     }
     init(dto: LogDtoPartial) {
-        Object.assign(this.dto, dto); // ✅ เร็วกว่า spread operator
+        // ✅ สร้าง per-request state แยกจาก instance state
+        const reqDto: Partial<LogDto> = {
+            service: this.dto.service as string,
+            version: this.dto.version as string,
+            hostname: this.dto.hostname as string,
+        };
+        Object.assign(reqDto, dto);
 
-        // ✅ ใช้ nullish coalescing assignment
-        this.dto.transactionId ??= generateSpanId(); // Log ของ operation เดียว (query DB, call API)
-        this.dto.sessionId ??= generateTraceId(); // Log ทั้งหมดของ user request นี้ (ทุก service)
-        this.startTime = Date.now();
-        this.dto.requestId = generateSpanId(); // Log ทั้งหมดใน service นี้สำหรับ request นี้
+        reqDto.transactionId ??= generateSpanId();
+        reqDto.sessionId ??= generateTraceId();
+        reqDto.requestId = generateSpanId();
+
+        // ✅ เก็บ state ใน AsyncLocalStorage → ทุก layer ใน request เดียวกันจะเห็น state เดียวกัน
+        requestLogState.enterWith({ dto: reqDto, startTime: Date.now() });
 
         return this;
     }
 
     sessionId(): string {
-        if (!this.dto.sessionId) {
-            this.dto.sessionId = generateTraceId();
+        const { dto } = this.getState();
+        if (!dto.sessionId) {
+            dto.sessionId = generateTraceId();
         }
-        return this.dto.sessionId || '';
+        return dto.sessionId || '';
     }
 
     // omit level, timestamp, service
     update<K extends Exclude<keyof LogDto, 'level' | 'timestamp' | 'service' | 'version' | 'requestId'>>(key: K, value: LogDto[K]) {
-        (this.dto as LogDto)[key] = value;
+        const { dto } = this.getState();
+        (dto as LogDto)[key] = value;
         return this;
     }
 
     setDependencyMetadata(meta: LogDependencyMetadata) {
+        const { dto } = this.getState();
         if (meta.dependency) {
-            (this.dto as LogDto).dependency = meta.dependency;
+            (dto as LogDto).dependency = meta.dependency;
         }
 
         if (meta.responseTime) {
-            (this.dto as LogDto).responseTime = meta.responseTime;
+            (dto as LogDto).responseTime = meta.responseTime;
         }
 
         if (meta.resultCode) {
-            (this.dto as LogDto).resultCode = meta.resultCode;
+            (dto as LogDto).resultCode = meta.resultCode;
         }
 
         if (meta.resultFlag) {
-            (this.dto as LogDto).resultFlag = meta.resultFlag;
+            (dto as LogDto).resultFlag = meta.resultFlag;
         }
 
         return this;
     }
 
     setSummaryLogAdditionalInfo(key: string, value: any) {
-        if (!this.dto?.additionalSummary) {
-            this.dto.additionalSummary = {};
+        const { dto } = this.getState();
+        if (!dto?.additionalSummary) {
+            dto.additionalSummary = {};
         }
-        Object.defineProperty(this.dto?.additionalSummary, `${key}`, {
+        Object.defineProperty(dto?.additionalSummary, `${key}`, {
             enumerable: true,
             value: value,
             configurable: true
@@ -290,7 +316,8 @@ export class CustomLogger implements ICustomLogger {
     }
 
     addCustomField<K extends string, V>(key: K, value: V) {
-        (this.dto as any)[key] = value;
+        const { dto } = this.getState();
+        (dto as any)[key] = value;
         return this;
     }
 
@@ -380,9 +407,10 @@ export class CustomLogger implements ICustomLogger {
     }
 
     info(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>) {
+        const { dto } = this.getState();
         const msg = this.convertToStr(this.cloneData(data, maskingRules));
         const logDto: Partial<LogDto> = {
-            ...this.dto,
+            ...dto,
             level: 'info',
             type: 'detail',
             action: action.action,
@@ -399,9 +427,10 @@ export class CustomLogger implements ICustomLogger {
     }
 
     debug(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>) {
+        const { dto } = this.getState();
         const msg = this.convertToStr(this.cloneData(data, maskingRules));
         const logDto: Partial<LogDto> = {
-            ...this.dto,
+            ...dto,
             level: 'debug',
             type: 'detail',
             action: action.action,
@@ -418,9 +447,10 @@ export class CustomLogger implements ICustomLogger {
     }
 
     error(action: ILogActionType, data: any, maskingRules?: Array<MaskingRule>) {
+        const { dto } = this.getState();
         const msg = this.convertToStr(this.cloneData(data, maskingRules));
         const logDto: Partial<LogDto> = {
-            ...this.dto,
+            ...dto,
             level: 'error',
             type: 'detail',
             action: action.action,
@@ -442,49 +472,62 @@ export class CustomLogger implements ICustomLogger {
 
     // ✅ ปรับปรุง clear ให้เร็วขึ้น - ไม่ต้อง check condition
     private clear() {
-        this.dto.responseTime = undefined;
-        this.dto.resultCode = undefined;
-        this.dto.resultFlag = undefined;
-        this.dto.message = undefined;
-        this.dto.action = undefined;
-        this.dto.actionDescription = undefined;
-        this.dto.subAction = undefined;
-        this.dto.dependency = undefined;
+        const { dto } = this.getState();
+        dto.responseTime = undefined;
+        dto.resultCode = undefined;
+        dto.resultFlag = undefined;
+        dto.message = undefined;
+        dto.action = undefined;
+        dto.actionDescription = undefined;
+        dto.subAction = undefined;
+        dto.dependency = undefined;
     }
 
     flush(code? : number, msg?: string) {
-        const responseTime = Date.now() - this.startTime;
+        const { dto, startTime } = this.getState();
+        const responseTime = Date.now() - startTime;
 
         const logDto: Partial<LogDto> = {
-            ...this.dto,
+            ...dto,
             level: 'info',
             type: 'summary',
             resultCode: code ? String(code).padEnd(5, '0').substring(0, 5) : '20000',
             resultMessage: msg || 'Success',
             timestamp: new Date(),
             responseTime,
-            ...this.dto.additionalSummary, // ✅ spread additionalSummary directly
+            ...dto.additionalSummary, // ✅ spread additionalSummary directly
         };
 
         // ✅ ใช้ transport แทน stdout โดยตรง
         this.transport.info(logDto);
 
-        this.dto.additionalSummary = undefined;
+        dto.additionalSummary = undefined;
         this.cleanUpSummary();
     }
 
     // ✅ รวม cleanup logic
     private cleanUpSummary() {
-        this.dto = {
-            service: this.dto.service,
-            version: this.dto.version,
-            hostname: this.dto.hostname,
-        } as Partial<LogDto>;
-        this.startTime = 0;
+        const state = requestLogState.getStore();
+        if (state) {
+            state.dto = {
+                service: state.dto.service,
+                version: state.dto.version,
+                hostname: state.dto.hostname,
+            } as Partial<LogDto>;
+            state.startTime = 0;
+        } else {
+            this.dto = {
+                service: this.dto.service,
+                version: this.dto.version,
+                hostname: this.dto.hostname,
+            } as Partial<LogDto>;
+            this.startTime = 0;
+        }
     }
 
     flushError(stack: any) {
-        const responseTime = Date.now() - this.startTime;
+        const { dto, startTime } = this.getState();
+        const responseTime = Date.now() - startTime;
 
         // ✅ กำหนด resultCode และ resultMessage ก่อน
         let resultCode = '50000';
@@ -496,30 +539,30 @@ export class CustomLogger implements ICustomLogger {
             resultCode = code.padEnd(5, '0').substring(0, 5);
         }
 
-        if (this.dto?.additionalSummary?.["resultMessage"]) {
-            resultMessage = String(this.dto.additionalSummary["resultMessage"]);
-            this.dto.additionalSummary["resultMessage"] = undefined;
+        if (dto?.additionalSummary?.["resultMessage"]) {
+            resultMessage = String(dto.additionalSummary["resultMessage"]);
+            dto.additionalSummary["resultMessage"] = undefined;
         } else {
             resultMessage = stack?.message ?? JSON.stringify(stack);
         }
 
         const logDto: Partial<LogDto> = {
-            ...this.dto,
+            ...dto,
             level: 'error',
             type: 'summary',
             resultCode,
             resultMessage,
             timestamp: new Date(),
             responseTime,
-            ...this.dto.additionalSummary, // ✅ spread additionalSummary directly
+            ...dto.additionalSummary, // ✅ spread additionalSummary directly
         };
 
         if (stack?.errorStack) {
             logDto.errorStack = stack.errorStack;
         }
 
-        if (this.dto?.additionalSummary && Object.keys(this.dto.additionalSummary).length > 0) {
-            Object.assign(logDto, this.dto.additionalSummary);
+        if (dto?.additionalSummary && Object.keys(dto.additionalSummary).length > 0) {
+            Object.assign(logDto, dto.additionalSummary);
         }
 
         // ✅ ใช้ transport แทน stdout โดยตรง
@@ -529,7 +572,7 @@ export class CustomLogger implements ICustomLogger {
             this.transport.info(logDto);
         }
 
-        this.dto.additionalSummary = undefined;
+        dto.additionalSummary = undefined;
         this.cleanUpSummary();
     }
 }

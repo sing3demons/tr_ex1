@@ -376,7 +376,7 @@ describe('CustomLogger', () => {
         });
 
         it('should log summary with custom message', () => {
-            logger.flush('Custom success message');
+            logger.flush(undefined, 'Custom success message');
 
             const log = transport.getLastLog();
             expect((log?.obj as any).resultMessage).toBe('Custom success message');
@@ -873,7 +873,7 @@ describe('DefaultTransport', () => {
     it('should write flush log to stdout', () => {
         const logger = new CustomLogger({ service: 'Test', version: '1.0.0', hostname: 'h', sessionId: 's', transactionId: 't' });
         logger.init({ sessionId: 's', transactionId: 't' });
-        logger.flush('success');
+        logger.flush(undefined, 'success');
 
         expect(stdoutOutput.length).toBeGreaterThan(0);
         const logOutput = JSON.parse(stdoutOutput[0]!.trim());
